@@ -12,7 +12,7 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
 24 h soak), at-least-vendor performance (iperf3 parity), proper PM, upstream-merged.
 
 ## Board safety rules (NON-NEGOTIABLE)
-- **Test bench: .136 (aml-bench) ONLY** — wired eth is its lifeline, WiFi is spare.
+- **Test bench: .136 (aml-2) ONLY** — wired eth is its lifeline, WiFi is spare.
 - **NEVER disrupt .178 (aml-rouge-p295) WiFi — it is that board's ONLY network path.**
   Reading info from it is fine; no rmmod/blacklist/reboot-for-wifi there.
 - **NEVER touch .104** (production HA panel). **.197 WiFi is hardware-dead** — no tests.
@@ -50,9 +50,39 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
       .config (breaks every later module build in that tree with
       `__stack_chk_guard undefined`).
 - [x] **W3 — spike on .136 — EXECUTED 20:00, FAILED at fw-download step**: probe reached FW FIFO write, cmd53 write_block(0x1000,4096) -> -84 ILSEQ. Vendor ko auto-restored, wlan0 intact.
-- [ ] **W3b — fix SDIO bring-up**: (1) query sdio_func->cur_blksize/max_blksize instead of hardcoding 4096; (2) RTL8188E SDIO power-on sequence per vendor hal (SDIO CSR local-clock enable + chip PMIC reg before FIFO access); (3) retry spike. LOG EVERY SPIKE ATTEMPT IN JOURNAL — W3 ran unlogged, do not repeat.: blacklist-free runtime swap (rmmod 8189es; insmod patched
-      rtl8xxxu from /tmp). PASS = wlan0 appears, scan finds networks, associate to test
-      AP, DHCP over WiFi. Auto-restore vendor ko on any step failure.
+- [x] **W3b — fix SDIO bring-up**: DONE as far as possible 2026-12-10 — transport
+      fixed + bench board verdicted HW-DEAD; see W3c.
+      (1)+(2) implemented: write_block now replicates the vendor transport
+      EXACTLY (decoded from vendor-ref: hal/rtl8188e _BlockWrite -> rtw_write32
+      -> sdio_write32 -> _sd_write32): 4-byte byte-mode cmd53 chunks
+      (kernel sdio_writel == sdio_memcpy_toio(4)), 8 retries per chunk
+      (vendor SD_IO_TRY_CNT), cmd52 byte-wise tail. Probe keeps exit_suspend
+      (RSV_CTRL unlock + local IPS exit) + EFuse LDO power sequence — those
+      WORKED (efuse/chip-id/MAC all read correctly: RTL8188EU rev D,
+      MAC fc:20:04:4c:02:79, fw sig 0x88e3 parsed).
+      (3) spike retried x2 on .136 — STILL fails: every data-phase write
+      CRC-errors (-EILSEQ = meson-mmc IRQ_CRC_ERR) even at 4B+8-retry.
+      DIAG probe knob added: cmd53 byte-mode READ of IOREG@0x0000 = -110
+      TIMEOUT (card never drives data lines). cmd50/52 (no data phase) fine.
+      => data phase dead BOTH directions.
+- [ ] **W3c — BENCH DECISION (USER)**: .136 RTL8189ES is hardware-dead, NOT a
+      driver problem. Evidence: (a) our probe: cmd50/52 OK, cmd53 read timeout,
+      cmd53 write CRC-fail at 4B+8-retry; (b) VENDOR 8189es equally broken on
+      clean boot: ip link up = EPERM (ndo_open -> rtw_hal_init -> fw_dl fail),
+      MAC randomized every boot (vendor efuse path failing), bFWReady watchdog;
+      (c) same PCB family works elsewhere (vendor WiFi proven on .178-class
+      boards) => per-board hardware fault, same class as .197.
+      NOT distinguishable without a 1-bit bus-width DTB test (would prove
+      DAT1-3 unwired variant vs dead chip+SDIO engine) — but .136 has no
+      serial tap and NO remote recovery path if the DTB edit bricks boot =>
+      refused unattended per 'never lock yourself out'.
+      Options for user: (a) wire UART to .136 (then 1-bit test is safe-ish:
+      DTB backup + u-boot manual booti recovery), (b) accept .136 as dead and
+      name a different bench — NOTE: fleet currently has NO healthy WiFi bench
+      candidate (.178 down+off-limits as only-network, .104 production
+      off-limits, .197 wifi-dead, .127 dark, .80/.174 down 2026-12-10 night),
+      (c) shelve WiFi port until hardware. Code side is READY: vendor-faithful
+      transport committed; first spike on a healthy board = W3 retry.
 - [ ] **W4 — perf**: iperf3 up/down + CPU% vs vendor driver, same AP same distance.
       Target: ≥ parity (radio is 1×1 n2.4 — physics caps ~40 Mbps real).
 - [ ] **W5 — stability**: 24 h soak on .136 (recurring scan+assoc+iperf cycles,
@@ -82,4 +112,16 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
   (identify/efuse/fw-load/init_device/register_hw) with start guarded.
   Shared worktree .config verified byte-equal vs board /proc/config.gz
   after repair. Next: W3 spike on .136 (load module, expect wlan iface
-  appear; vendor ko untouched).
+  appear; vendor ko untouched).- 2026-12-10 21:0x-22:1x — **W3b executed, verdict = bench HW-DEAD**: rebuilt from
+  c58c33f fixes; spike#1 still -84 at random offsets (320/192/0/128 B in) => not
+  deterministic protocol rejection. Traced -84 to meson-mmc IRQ_CRC_ERR (real bus
+  CRC). Decoded vendor transport from vendor-ref (4B byte-mode cmd53 + SD_IO_TRY_CNT=8
+  retries + cmd52 tail; kernel sdio_writel==memcpy_toio(4)); implemented it; spike#2
+  STILL -84 on first 4B chunk even with 8 retries. Clean-boot vendor baseline on .136:
+  vendor itself broken (open=EPERM via rtw_hal_init fw_dl, random MAC per boot,
+  bFWReady watchdog). Spike#3 DIAG knob: cmd53 read IOREG@0 = -110 timeout => data
+  phase dead both directions; cmd50/52 OK. VERDICT: .136 RTL8189ES hardware fault
+  (class: .197). 1-bit bus-width DTB test could discriminate but .136 has no serial
+  => no recovery path => not attempted unattended. W3c = user decision.
+  FLEET WATCH 21:52: .174/.178/.127/.80/.67 ping-dead (.104/.197/.136/router/fatbird
+  OK) — reported to user; nothing touched by this project.

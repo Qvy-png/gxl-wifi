@@ -346,6 +346,29 @@ static int rtl8xxxu_sdio_probe(struct sdio_func *func,
 	if (ret)
 		goto disable;
 
+	/*
+	 * W3b DIAG: data-phase discrimination test. cmd50/52 (no data
+	 * phase) work on the bench board while every data-phase write
+	 * CRC-fails (-EILSEQ); a cmd53 byte-mode read tells us whether
+	 * the data lines (DAT0-3) are dead in both directions (read
+	 * also fails -> bus/hardware) or only the write direction
+	 * (read OK -> chip RX-to-host path dead). Read-only, no state
+	 * change; remove before the upstream series.
+	 */
+	{
+		u8 tmp[4] = {0};
+		int derr = 0;
+
+		sdio_claim_host(func);
+		derr = sdio_memcpy_fromio(func, tmp,
+					  rtl8xxxu_sdio_ioreg_addr(priv, 0x0000),
+					  4);
+		sdio_release_host(func);
+		dev_info(&func->dev,
+			 "DIAG cmd53 read IOREG@0x0000: err=%d val=%02x %02x %02x %02x\n",
+			 derr, tmp[0], tmp[1], tmp[2], tmp[3]);
+	}
+
 	sdio_set_drvdata(func, hw);
 
 	ret = rtl8xxxu_core_probe(priv);
