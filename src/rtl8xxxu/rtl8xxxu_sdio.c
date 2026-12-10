@@ -163,17 +163,28 @@ static int rtl8xxxu_sdio_write32(struct rtl8xxxu_priv *priv, u16 addr, u32 val)
 	return err;
 }
 
-/* SDIO local independent-power-save control (vendor: 0x86 in local window) */
+/* SDIO local independent-power-save control (vendor: SDIO_REG_HSUS_CTRL) */
 #define RTL8XXXU_SDIO_LOCAL_IPS_CTRL	0x0086
 #define  RTL8XXXU_SDIO_IPS_EXIT		BIT(0)
 #define  RTL8XXXU_SDIO_IPS_READY	BIT(1)
+#define RTL8XXXU_SDIO_LOCAL_HRPWM1	0x0080
 
 /*
- * Bring the chip out of its SDIO power-on default so the power-sequence
- * registers respond (vendor _CardEnable + CARDDIS_TO_CARDEMU SDIO steps):
+ * Bring the chip out of its SDIO power-on default so the MAC core and the
+ * firmware download FIFO respond. This replicates the vendor driver's
+ * card-enable flow for RTL8188E SDIO (_CardEnable ->
+ * HalPwrSeqCmdParsing(Rtl8188E_NIC_ENABLE_FLOW),
+ * hal/rtl8188e/sdio/sdio_halinit.c + Hal8188EPwrSeq.c):
  *  - unlock the ISO/CLK/power control registers (RSV_CTRL 0x1C = 0x00)
- *  - drop the SDIO local IPS suspend request (local 0x86 bit 0 = 0) and
- *    wait for the local power-state bit (bit 1) to come up
+ *  - CARDDIS_TO_CARDEMU: drop the SDIO local suspend request
+ *    (HSUS_CTRL 0x86 bit 0 = 0), wait for the local power-state bit
+ *    (bit 1) to come up, clear the WL-suspend bits (0x04[12:11])
+ *  - CARDEMU_TO_ACT: wait for power ready (0x04[17]), reset the baseband
+ *    (0x02[1:0] = 0), schmitt trigger (0x24[23]), disable HWPDN
+ *    (0x04[15]), disable WL suspend (0x04[12:11]), software power-on
+ *    pulse (0x04[8] = 1, poll to 0), LDO normal mode (0x20[20] = 0)
+ * All steps are byte (cmd52) accesses, which the vendor also uses here
+ * because they must work while the MAC core is still powered down.
  */
 static int rtl8xxxu_sdio_exit_suspend(struct rtl8xxxu_priv *priv)
 {
@@ -218,14 +229,102 @@ static int rtl8xxxu_sdio_exit_suspend(struct rtl8xxxu_priv *priv)
 				"timeout waiting for SDIO local power ready (0x%02x)\n",
 				val);
 			ret = -ETIMEDOUT;
+			goto out;
+		}
+		usleep_range(100, 200);
+	}
+	if (err) {
+		dev_err(&func->dev, "local IPS poll failed: %d\n", err);
+		ret = -EIO;
+		goto out;
+	}
+
+#define SDIO_IORB(a) sdio_readb(func, rtl8xxxu_sdio_ioreg_addr(priv, (a)), &err)
+#define SDIO_IOWB(a, v) \
+	sdio_writeb(func, (v), rtl8xxxu_sdio_ioreg_addr(priv, (a)), &err)
+
+	/* CARDDIS_TO_CARDEMU tail: 0x04[12:11] = 0 (disable WL suspend) */
+	val = SDIO_IORB(0x0005);
+	SDIO_IOWB(0x0005, val & ~BIT(3) & ~BIT(4));
+
+	/* CARDEMU_TO_ACT: wait till 0x04[17] = 1 (power ready) */
+	timeout = jiffies + msecs_to_jiffies(500);
+	for (;;) {
+		val = SDIO_IORB(0x0006);
+		if (err || (val & BIT(1)))
+			break;
+		if (time_after(jiffies, timeout)) {
+			dev_warn(&func->dev,
+				 "timeout waiting for MAC power ready (0x%02x), continuing\n",
+				 val);
 			break;
 		}
 		usleep_range(100, 200);
 	}
 
+	/* 0x02[1:0] = 0 (reset baseband) */
+	val = SDIO_IORB(0x0002);
+	SDIO_IOWB(0x0002, val & ~(BIT(0) | BIT(1)));
+	/* 0x24[23] = 1 (schmitt trigger) */
+	val = SDIO_IORB(0x0026);
+	SDIO_IOWB(0x0026, val | BIT(7));
+	/* 0x04[15] = 0 (disable HWPDN, power controlled by driver) */
+	val = SDIO_IORB(0x0005);
+	SDIO_IOWB(0x0005, val & ~BIT(7));
+	/* 0x04[12:11] = 0 (disable WL suspend) */
+	val = SDIO_IORB(0x0005);
+	SDIO_IOWB(0x0005, val & ~BIT(3) & ~BIT(4));
+	/* 0x04[8] = 1, then poll until it returns 0 (SW power-on) */
+	val = SDIO_IORB(0x0005);
+	SDIO_IOWB(0x0005, val | BIT(0));
+	timeout = jiffies + msecs_to_jiffies(500);
+	for (;;) {
+		val = SDIO_IORB(0x0005);
+		if (err || !(val & BIT(0)))
+			break;
+		if (time_after(jiffies, timeout)) {
+			dev_warn(&func->dev,
+				 "timeout in SW power-on pulse (0x%02x), continuing\n",
+				 val);
+			break;
+		}
+		usleep_range(100, 200);
+	}
+	/* 0x20[20] = 0 (LDO normal mode) */
+	val = SDIO_IORB(0x0023);
+	SDIO_IOWB(0x0023, val & ~BIT(4));
+
+	if (err) {
+		dev_err(&func->dev, "MAC card-enable flow failed: %d\n", err);
+		ret = -EIO;
+	}
+#undef SDIO_IORB
+#undef SDIO_IOWB
 out:
 	sdio_release_host(func);
 	return ret;
+}
+
+/*
+ * Vendor RTL8188E SDIO runs this immediately before the firmware page
+ * loop (rtl8188e_hal_init, HAL_INIT_STAGES_DOWNLOAD_FW):
+ *  - SDIO local TX_CTRL (0x0000) = 0x02: enable Rx DMA timer masking
+ *  - SDIO local HRPWM1 (0x0080) = 0x00: no host power request pending
+ */
+static void rtl8xxxu_sdio_pre_fw_download(struct rtl8xxxu_priv *priv)
+{
+	struct sdio_func *func = priv->sdev;
+	u32 base = RTL8XXXU_SDIO_DEV_SDIO_LOCAL << 13;
+	int err = 0;
+
+	sdio_claim_host(func);
+	sdio_writeb(func, 0x02, base + RTL8XXXU_SDIO_REG_TX_CTRL, &err);
+	if (err)
+		dev_err(&func->dev, "SDIO TX_CTRL write failed: %d\n", err);
+	sdio_writeb(func, 0x00, base + RTL8XXXU_SDIO_LOCAL_HRPWM1, &err);
+	if (err)
+		dev_err(&func->dev, "SDIO HRPWM1 write failed: %d\n", err);
+	sdio_release_host(func);
 }
 
 /* Vendor retry count for flaky cmd53 IO (SD_IO_TRY_CNT in rtw_io.h). */
@@ -302,6 +401,7 @@ static const struct rtl8xxxu_bus_ops rtl8xxxu_sdio_bus_ops = {
 	.write16 = rtl8xxxu_sdio_write16,
 	.write32 = rtl8xxxu_sdio_write32,
 	.write_block = rtl8xxxu_sdio_write_block,
+	.pre_fw_download = rtl8xxxu_sdio_pre_fw_download,
 };
 
 static int rtl8xxxu_sdio_probe(struct sdio_func *func,

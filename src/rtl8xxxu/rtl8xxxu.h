@@ -1810,6 +1810,12 @@ struct rtl8xxxu_bus_ops {
 	int (*write32)(struct rtl8xxxu_priv *priv, u16 addr, u32 val);
 	int (*write_block)(struct rtl8xxxu_priv *priv, u16 addr,
 			   u8 *buf, u16 len);
+	/*
+	 * Optional bus-specific sequence to run immediately before the
+	 * firmware page loop (SDIO: SDIO-local TX control and host power
+	 * request init). NULL = no-op.
+	 */
+	void (*pre_fw_download)(struct rtl8xxxu_priv *priv);
 };
 
 struct rtl8xxxu_priv {

@@ -83,6 +83,29 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
       off-limits, .197 wifi-dead, .127 dark, .80/.174 down 2026-12-10 night),
       (c) shelve WiFi port until hardware. Code side is READY: vendor-faithful
       transport committed; first spike on a healthy board = W3 retry.
+- [x] **W3d — vendor-parity audit of SDIO bring-up + FW download** (offline,
+      bench-dead workaround while W3c awaits user): DONE 2026-12-10.
+      Decoded the full vendor RTL8188E SDIO pre-download sequence
+      (hal/rtl8188e/sdio/sdio_halinit.c `_CardEnable`/`_InitPowerOn_8188ES`,
+      Hal8188EPwrSeq.c flow tables, rtl8188e_hal_init.c `_WriteFW`/`_PageWrite`/
+      `_BlockWrite`). Findings:
+      (a) FW page protocol already OK in rtl8xxxu — `download_firmware` sets
+          page bits at MCUFWDL+2 like vendor `_PageWrite`, and vendor SDIO
+          `_BlockWrite` = 4-byte write32 loop = our transport exactly.
+      (b) GAP FIXED: vendor runs full MAC-side card-enable flow before FW
+          download — our exit_suspend only did the SDIO-local HSUS(0x86) part.
+          Now replicates Rtl8188E_NIC_ENABLE_FLOW MAC steps (poll 0x04[17],
+          BB reset 0x02[1:0], schmitt 0x24[23], HWPDN off 0x04[15], WL-suspend
+          off 0x04[12:11], SW power-on pulse 0x04[8]+poll, LDO normal 0x20[20])
+          — all cmd52 byte accesses, vendor-identical.
+      (c) GAP FIXED: new `pre_fw_download` bus_ops hook (core.c calls it after
+          MCUFWDL csum reset, vendor position) — SDIO impl writes local
+          TX_CTRL(0x0000)=0x02 (Rx DMA timer masking) + HRPWM1(0x0080)=0.
+      (d) VERIFIED no gap: REG_CR SDIO CALTMR bit10 already set by rtl8xxxu
+          8188e init_device; no async-RX-ctrl init exists on 8188E (that's
+          8723D+ parts).
+      Build clean (vermagic 7.2.15-edge-meson64), checkpatch 0/0 on
+      rtl8xxxu_sdio.c. First healthy-board spike = W3 retry with full parity.
 - [ ] **W4 — perf**: iperf3 up/down + CPU% vs vendor driver, same AP same distance.
       Target: ≥ parity (radio is 1×1 n2.4 — physics caps ~40 Mbps real).
 - [ ] **W5 — stability**: 24 h soak on .136 (recurring scan+assoc+iperf cycles,
@@ -126,3 +149,11 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
   => no recovery path => not attempted unattended. W3c = user decision.
   FLEET WATCH 21:52: .174/.178/.127/.80/.67 ping-dead (.104/.197/.136/router/fatbird
   OK) — reported to user; nothing touched by this project.
+- 2026-12-10 22:2x-23:0x — **W3d executed (offline, bench still dead)**: full
+  vendor-parity audit of RTL8188E SDIO pre-FW-download sequence vs vendor-ref.
+  Fixed two real gaps: MAC-side card-enable flow (Rtl8188E_NIC_ENABLE_FLOW
+  CARDEMU_TO_ACT steps) added to exit_suspend; new pre_fw_download bus_ops hook
+  (TX_CTRL=0x02 + HRPWM1=0, vendor position in download sequence). Verified FW
+  page protocol + 4B transport already vendor-exact; REG_CR CALTMR already set.
+  Build clean, checkpatch 0/0. Fleet watch: .174/.178/.127/.80/.67 still down;
+  .136/.197 wired up. W3c user decision still pending.

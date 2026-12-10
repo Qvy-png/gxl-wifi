@@ -2112,6 +2112,9 @@ static int rtl8xxxu_download_firmware(struct rtl8xxxu_priv *priv)
 	val8 |= MCU_FW_DL_CSUM_REPORT;
 	rtl8xxxu_write8(priv, reg_mcu_fw_dl, val8);
 
+	if (priv->bus_ops->pre_fw_download)
+		priv->bus_ops->pre_fw_download(priv);
+
 	pages = priv->fw_size / RTL_FW_PAGE_SIZE;
 	remainder = priv->fw_size % RTL_FW_PAGE_SIZE;
 
