@@ -20,11 +20,15 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
   experiments run from /tmp with rmmod/insmod, auto-restore vendor driver on any failure.
 
 ## Checklist
-- [ ] **W1 — SDIO glue survey**: confirm which rtl8xxxu SDIO plumbing exists upstream
-      (rtl8xxxu_sdio.c landed with RTL8188FU support — check our 7.2 tree vs master;
-      the 8188f.c here proves the pattern). Enumerate exactly what's missing for
-      RTL8189ES: sdio device table entry, probe glue, chip-type wiring (0x8179 already
-      recognized in core.c line ~7768), fw name mapping (rtlwifi/rtl8188efw.bin).
+- [x] **W1 — SDIO glue survey**: DONE 2026-12-10 → `docs/w1-sdio-glue-survey.md`.
+      Key corrections to original recon: **rtl8xxxu_sdio.c does NOT exist
+      upstream** (RTL8188FU series merged USB-only; we are first — mirror
+      rtw88/sdio.c instead). core.c:7768 `0x8179` is the USB RTL8188FU
+      product ID (number collision), not our chip. RTL8189ES = **RTL8188E
+      gen1 on SDIO** → template is `rtl8188eu_fops` (8188e.c), reusable
+      near-verbatim. Real gap = bus-ops abstraction + SDIO glue (~600-900
+      lines) + **separate SDIO firmware blob** (vendor `array_mp_8188e_s_fw_nic`,
+      19206 B, GPL → extract to rtlwifi/rtl8188esfw.bin).
 - [ ] **W2 — build**: rtl8xxxu.ko (+sdio) module-only build against rouge 7.2 worktree
       (reuse GE2D/HEVC build loop pattern), BTF-strip, vermagic check.
 - [ ] **W3 — spike on .136**: blacklist-free runtime swap (rmmod 8189es; insmod patched
@@ -42,3 +46,10 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
 - 2026-12-10 17:05 — project created (user greenlight: "ungodly good"). Recon done:
   8188e.c present, 0x8179 chip recognized in core.c, 8188f.c = SDIO pattern proof,
   rtl8188efw.bin in linux-firmware. Fleet chip census: uniform RTL8189ES.
+- 2026-12-10 17:15 — **W1 complete** (docs/w1-sdio-glue-survey.md). Two recon
+  assumptions falsified: no rtl8xxxu_sdio.c upstream ever (USB-only driver;
+  prior art = rtw88/sdio.c), and core.c 0x8179 = USB RTL8188FU ID collision.
+  RTL8189ES confirmed = RTL8188E gen1 + SDIO (vendor hal/rtl8188e/sdio/,
+  live .136 CIS 0x024c:0x8179 class 0x07). SDIO needs its own FW blob
+  (s_fw_nic 19206 B, GPL-extractable). Port surface: bus-ops abstraction +
+  rtl8xxxu_sdio.c + rtl8188es_fops + Kconfig/Makefile. Next: W2 skeleton build.
