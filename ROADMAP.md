@@ -4,6 +4,12 @@ Loop: `wifi-work-loop`. Each tick: read this + skill `amlogic-tvbox-bringup`, do
 bounded step, update checklist + worklog, commit+push (remote `forgejo`, branch `main`).
 Journal: append one line per meaningful action to /home/qvy/work-journals/wifi.log.
 
+**⏸ PAUSED 2026-12-10 22:44 by user order** — all fleet boards dedicated to HEVC.
+W3c (1-bit bus-width DTB test on .136) shelved: .136 RTL8189ES proven HW-DEAD (SDIO data
+phase dead both directions, vendor driver fails too) and .136 has NO UART tap → no recovery
+path, so the test cannot run unattended. Resume options (user decision): (a) wire ch340 UART
+to .136, (b) nominate another bench board, (c) shelve W3c — port work W1–W3b stands regardless.
+
 Target chip: **Realtek RTL8189ES** — SDIO `0x024c:0x8179`, 1×1 802.11n 2.4 GHz.
 Present on EVERY board in the fleet (census 2026-12-10). Current driver: out-of-tree
 vendor `8189es` (1.3 MB code dump, known oops class: cfg80211_ch_switch_notify NULL).
