@@ -534,9 +534,75 @@ static void rtl8188eu_init_aggregation(struct rtl8xxxu_priv *priv)
 	rtl8xxxu_write8(priv, REG_TRXDMA_CTRL, agg_ctrl);
 }
 
+/*
+ * The SDIO package (RTL8189ES) boots with the EFuse LDO 2.5V rail off,
+ * so raw EFuse reads return 0xFF. The vendor driver powers the LDO
+ * around every EFuse access (hal_EfusePowerSwitch_RTL8188E, gated on
+ * the I-cut for the voltage nibble). Replicate that here; the USB
+ * package does not need it and is left untouched.
+ */
+static void rtl8188e_efuse_ldo(struct rtl8xxxu_priv *priv, bool on)
+{
+	u8 val8 = rtl8xxxu_read8(priv, REG_EFUSE_TEST + 3);
+
+	if (on) {
+		if (priv->chip_cut >= 8) {
+			val8 &= 0x87;
+			val8 |= 0x38;
+		} else {
+			val8 &= 0x0f;
+			val8 |= 0xb0;
+		}
+		val8 |= 0x80;
+	} else {
+		val8 &= 0x7f;
+	}
+
+	rtl8xxxu_write8(priv, REG_EFUSE_TEST + 3, val8);
+}
+
+static int rtl8188eu_power_on(struct rtl8xxxu_priv *priv);
+
+static int rtl8188e_read_efuse(struct rtl8xxxu_priv *priv)
+{
+	int ret;
+
+	if (!priv->sdev)
+		return rtl8xxxu_read_efuse(priv);
+
+	/*
+	 * On the SDIO package the EFuse block stays dark while the chip
+	 * sits in its power-on default (HW power-down) state: reads
+	 * return 0xFF. The vendor driver runs its full power-on
+	 * sequence before touching EFuse; do the same here.
+	 */
+	ret = rtl8188eu_power_on(priv);
+	if (ret) {
+		dev_err(priv->dev, "power-on for EFuse read failed: %d\n",
+			ret);
+		return ret;
+	}
+
+	rtl8188e_efuse_ldo(priv, true);
+	ret = rtl8xxxu_read_efuse(priv);
+	rtl8188e_efuse_ldo(priv, false);
+
+	return ret;
+}
+
 static int rtl8188eu_parse_efuse(struct rtl8xxxu_priv *priv)
 {
 	struct rtl8188eu_efuse *efuse = &priv->efuse_wifi.efuse8188eu;
+
+	/* TEMP W3 DEBUG: dump raw EFuse read back on the SDIO package
+	 * (print_hex_dump_bytes is a no-op stub with CONFIG_HEXDUMP=n) */
+	if (priv->sdev) {
+		int i;
+
+		for (i = 0; i < EFUSE_MAP_LEN; i += 64)
+			dev_info(priv->dev, "efuse %03x: %*phD\n", i, 64,
+				 priv->efuse_wifi.raw + i);
+	}
 
 	if (efuse->rtl_id != cpu_to_le16(0x8129))
 		return -EINVAL;
@@ -1850,7 +1916,7 @@ struct rtl8xxxu_fileops rtl8188eu_fops = {
 	.load_firmware = rtl8188eu_load_firmware,
 	.power_on = rtl8188eu_power_on,
 	.power_off = rtl8188eu_power_off,
-	.read_efuse = rtl8xxxu_read_efuse,
+	.read_efuse = rtl8188e_read_efuse,
 	.reset_8051 = rtl8188eu_reset_8051,
 	.llt_init = rtl8xxxu_init_llt_table,
 	.init_phy_bb = rtl8188eu_init_phy_bb,

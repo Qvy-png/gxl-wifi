@@ -2743,22 +2743,29 @@ static int rtl8xxxu_init_queue_priority(struct rtl8xxxu_priv *priv)
 			rtl8xxxu_write16(priv, REG_TRXDMA_CTRL, val16);
 		}
 
-		priv->pipe_out[TXDESC_QUEUE_VO] =
-			usb_sndbulkpipe(priv->udev, priv->out_ep[vop]);
-		priv->pipe_out[TXDESC_QUEUE_VI] =
-			usb_sndbulkpipe(priv->udev, priv->out_ep[vip]);
-		priv->pipe_out[TXDESC_QUEUE_BE] =
-			usb_sndbulkpipe(priv->udev, priv->out_ep[bep]);
-		priv->pipe_out[TXDESC_QUEUE_BK] =
-			usb_sndbulkpipe(priv->udev, priv->out_ep[bkp]);
-		priv->pipe_out[TXDESC_QUEUE_BEACON] =
-			usb_sndbulkpipe(priv->udev, priv->out_ep[0]);
-		priv->pipe_out[TXDESC_QUEUE_MGNT] =
-			usb_sndbulkpipe(priv->udev, priv->out_ep[mgp]);
-		priv->pipe_out[TXDESC_QUEUE_HIGH] =
-			usb_sndbulkpipe(priv->udev, priv->out_ep[hip]);
-		priv->pipe_out[TXDESC_QUEUE_CMD] =
-			usb_sndbulkpipe(priv->udev, priv->out_ep[0]);
+		/*
+		 * The bulk pipe descriptors are a USB concept; on SDIO the
+		 * TX FIFOs are written through the bus_ops window instead,
+		 * and usb_sndbulkpipe() would dereference a NULL udev.
+		 */
+		if (priv->udev) {
+			priv->pipe_out[TXDESC_QUEUE_VO] =
+				usb_sndbulkpipe(priv->udev, priv->out_ep[vop]);
+			priv->pipe_out[TXDESC_QUEUE_VI] =
+				usb_sndbulkpipe(priv->udev, priv->out_ep[vip]);
+			priv->pipe_out[TXDESC_QUEUE_BE] =
+				usb_sndbulkpipe(priv->udev, priv->out_ep[bep]);
+			priv->pipe_out[TXDESC_QUEUE_BK] =
+				usb_sndbulkpipe(priv->udev, priv->out_ep[bkp]);
+			priv->pipe_out[TXDESC_QUEUE_BEACON] =
+				usb_sndbulkpipe(priv->udev, priv->out_ep[0]);
+			priv->pipe_out[TXDESC_QUEUE_MGNT] =
+				usb_sndbulkpipe(priv->udev, priv->out_ep[mgp]);
+			priv->pipe_out[TXDESC_QUEUE_HIGH] =
+				usb_sndbulkpipe(priv->udev, priv->out_ep[hip]);
+			priv->pipe_out[TXDESC_QUEUE_CMD] =
+				usb_sndbulkpipe(priv->udev, priv->out_ep[0]);
+		}
 	}
 
 	return ret;

@@ -49,7 +49,8 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
       STACKPROTECTOR_PER_TASK + DEBUG_INFO_BTF from the shared worktree
       .config (breaks every later module build in that tree with
       `__stack_chk_guard undefined`).
-- [ ] **W3 — spike on .136**: blacklist-free runtime swap (rmmod 8189es; insmod patched
+- [x] **W3 — spike on .136 — EXECUTED 20:00, FAILED at fw-download step**: probe reached FW FIFO write, cmd53 write_block(0x1000,4096) -> -84 ILSEQ. Vendor ko auto-restored, wlan0 intact.
+- [ ] **W3b — fix SDIO bring-up**: (1) query sdio_func->cur_blksize/max_blksize instead of hardcoding 4096; (2) RTL8188E SDIO power-on sequence per vendor hal (SDIO CSR local-clock enable + chip PMIC reg before FIFO access); (3) retry spike. LOG EVERY SPIKE ATTEMPT IN JOURNAL — W3 ran unlogged, do not repeat.: blacklist-free runtime swap (rmmod 8189es; insmod patched
       rtl8xxxu from /tmp). PASS = wlan0 appears, scan finds networks, associate to test
       AP, DHCP over WiFi. Auto-restore vendor ko on any step failure.
 - [ ] **W4 — perf**: iperf3 up/down + CPU% vs vendor driver, same AP same distance.

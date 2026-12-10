@@ -26,6 +26,7 @@
 #include <linux/slab.h>
 
 #include "rtl8xxxu.h"
+#include "regs.h"
 
 #define RTL8XXXU_SDIO_DEV_SDIO_LOCAL	0x0
 #define RTL8XXXU_SDIO_DEV_TX_HIQ	0x4
@@ -64,7 +65,9 @@ static u8 rtl8xxxu_sdio_read8(struct rtl8xxxu_priv *priv, u16 addr)
 	int err = 0;
 	u8 val;
 
+	sdio_claim_host(func);
 	val = sdio_readb(func, rtl8xxxu_sdio_ioreg_addr(priv, addr), &err);
+	sdio_release_host(func);
 	if (err)
 		dev_err_ratelimited(priv->dev,
 				    "sdio read8 0x%04x failed: %d\n",
@@ -78,8 +81,10 @@ static u16 rtl8xxxu_sdio_read16(struct rtl8xxxu_priv *priv, u16 addr)
 	int err = 0;
 	u8 lo, hi;
 
+	sdio_claim_host(func);
 	lo = sdio_readb(func, rtl8xxxu_sdio_ioreg_addr(priv, addr), &err);
 	hi = sdio_readb(func, rtl8xxxu_sdio_ioreg_addr(priv, addr) + 1, &err);
+	sdio_release_host(func);
 	if (err)
 		dev_err_ratelimited(priv->dev,
 				    "sdio read16 0x%04x failed: %d\n",
@@ -94,10 +99,12 @@ static u32 rtl8xxxu_sdio_read32(struct rtl8xxxu_priv *priv, u16 addr)
 	u32 cmd = rtl8xxxu_sdio_ioreg_addr(priv, addr);
 	u8 b0, b1, b2, b3;
 
+	sdio_claim_host(func);
 	b0 = sdio_readb(func, cmd, &err);
 	b1 = sdio_readb(func, cmd + 1, &err);
 	b2 = sdio_readb(func, cmd + 2, &err);
 	b3 = sdio_readb(func, cmd + 3, &err);
+	sdio_release_host(func);
 	if (err)
 		dev_err_ratelimited(priv->dev,
 				    "sdio read32 0x%04x failed: %d\n",
@@ -110,7 +117,9 @@ static int rtl8xxxu_sdio_write8(struct rtl8xxxu_priv *priv, u16 addr, u8 val)
 	struct sdio_func *func = priv->sdev;
 	int err = 0;
 
+	sdio_claim_host(func);
 	sdio_writeb(func, val, rtl8xxxu_sdio_ioreg_addr(priv, addr), &err);
+	sdio_release_host(func);
 	if (err)
 		dev_err_ratelimited(priv->dev,
 				    "sdio write8 0x%04x failed: %d\n",
@@ -124,8 +133,10 @@ static int rtl8xxxu_sdio_write16(struct rtl8xxxu_priv *priv, u16 addr, u16 val)
 	int err = 0;
 	u32 cmd = rtl8xxxu_sdio_ioreg_addr(priv, addr);
 
+	sdio_claim_host(func);
 	sdio_writeb(func, val & 0xff, cmd, &err);
 	sdio_writeb(func, val >> 8, cmd + 1, &err);
+	sdio_release_host(func);
 	if (err)
 		dev_err_ratelimited(priv->dev,
 				    "sdio write16 0x%04x failed: %d\n",
@@ -139,15 +150,82 @@ static int rtl8xxxu_sdio_write32(struct rtl8xxxu_priv *priv, u16 addr, u32 val)
 	int err = 0;
 	u32 cmd = rtl8xxxu_sdio_ioreg_addr(priv, addr);
 
+	sdio_claim_host(func);
 	sdio_writeb(func, val & 0xff, cmd, &err);
 	sdio_writeb(func, (val >> 8) & 0xff, cmd + 1, &err);
 	sdio_writeb(func, (val >> 16) & 0xff, cmd + 2, &err);
 	sdio_writeb(func, (val >> 24) & 0xff, cmd + 3, &err);
+	sdio_release_host(func);
 	if (err)
 		dev_err_ratelimited(priv->dev,
 				    "sdio write32 0x%04x failed: %d\n",
 				    addr, err);
 	return err;
+}
+
+/* SDIO local independent-power-save control (vendor: 0x86 in local window) */
+#define RTL8XXXU_SDIO_LOCAL_IPS_CTRL	0x0086
+#define  RTL8XXXU_SDIO_IPS_EXIT		BIT(0)
+#define  RTL8XXXU_SDIO_IPS_READY	BIT(1)
+
+/*
+ * Bring the chip out of its SDIO power-on default so the power-sequence
+ * registers respond (vendor _CardEnable + CARDDIS_TO_CARDEMU SDIO steps):
+ *  - unlock the ISO/CLK/power control registers (RSV_CTRL 0x1C = 0x00)
+ *  - drop the SDIO local IPS suspend request (local 0x86 bit 0 = 0) and
+ *    wait for the local power-state bit (bit 1) to come up
+ */
+static int rtl8xxxu_sdio_exit_suspend(struct rtl8xxxu_priv *priv)
+{
+	struct sdio_func *func = priv->sdev;
+	u32 ips = (RTL8XXXU_SDIO_DEV_SDIO_LOCAL << 13) |
+		  RTL8XXXU_SDIO_LOCAL_IPS_CTRL;
+	unsigned long timeout;
+	int ret = 0;
+	u8 val;
+	int err = 0;
+
+	sdio_claim_host(func);
+
+	sdio_writeb(func, 0x00,
+		    rtl8xxxu_sdio_ioreg_addr(priv, REG_RSV_CTRL), &err);
+	if (err) {
+		dev_err(&func->dev, "RSV_CTRL unlock failed: %d\n", err);
+		ret = -EIO;
+		goto out;
+	}
+
+	val = sdio_readb(func, ips, &err);
+	if (err) {
+		dev_err(&func->dev, "local IPS ctrl read failed: %d\n", err);
+		ret = -EIO;
+		goto out;
+	}
+	sdio_writeb(func, val & ~RTL8XXXU_SDIO_IPS_EXIT, ips, &err);
+	if (err) {
+		dev_err(&func->dev, "local IPS exit write failed: %d\n", err);
+		ret = -EIO;
+		goto out;
+	}
+
+	timeout = jiffies + msecs_to_jiffies(500);
+	for (;;) {
+		val = sdio_readb(func, ips, &err);
+		if (err || (val & RTL8XXXU_SDIO_IPS_READY))
+			break;
+		if (time_after(jiffies, timeout)) {
+			dev_err(&func->dev,
+				"timeout waiting for SDIO local power ready (0x%02x)\n",
+				val);
+			ret = -ETIMEDOUT;
+			break;
+		}
+		usleep_range(100, 200);
+	}
+
+out:
+	sdio_release_host(func);
+	return ret;
 }
 
 /*
@@ -159,11 +237,28 @@ static int rtl8xxxu_sdio_write_block(struct rtl8xxxu_priv *priv, u16 addr,
 				     u8 *buf, u16 len)
 {
 	struct sdio_func *func = priv->sdev;
-	int err;
+	u32 cmd = rtl8xxxu_sdio_ioreg_addr(priv, addr);
+	unsigned int chunk, total = len;
+	int err = 0;
 
+	/*
+	 * The gen1 RAM window (IOREG 0x1000..) is plain address-decoded
+	 * internal memory: the SDIO slave rejects large block-mode
+	 * bursts there (illegal command / EILSEQ), and the vendor
+	 * driver downloads firmware as small cmd53 byte-mode writes.
+	 * SDIO byte mode is capped at 64 bytes per command, so chunk
+	 * to that and advance the address per chunk.
+	 */
 	sdio_claim_host(func);
-	err = sdio_memcpy_toio(func, rtl8xxxu_sdio_ioreg_addr(priv, addr),
-			       buf, len);
+	while (len) {
+		chunk = min_t(unsigned int, len, 64);
+		err = sdio_memcpy_toio(func, cmd, buf, chunk);
+		if (err)
+			break;
+		cmd += chunk;
+		buf += chunk;
+		len -= chunk;
+	}
 	sdio_release_host(func);
 	if (err) {
 		dev_err_ratelimited(priv->dev,
@@ -204,6 +299,12 @@ static int rtl8xxxu_sdio_probe(struct sdio_func *func,
 	priv->dev = &func->dev;
 	priv->bus_ops = &rtl8xxxu_sdio_bus_ops;
 	priv->fops = (struct rtl8xxxu_fileops *)id->driver_data;
+	/*
+	 * SDIO parts expose the three gen1 TX FIFO windows (HIQ/MIQ/LOQ)
+	 * in place of USB bulk endpoints; report them as three "out
+	 * endpoints" so the common identify path enables all TX queues.
+	 */
+	priv->nr_out_eps = 3;
 
 	sdio_claim_host(func);
 	ret = sdio_enable_func(func);
@@ -216,6 +317,10 @@ static int rtl8xxxu_sdio_probe(struct sdio_func *func,
 	if (ret)
 		dev_warn(&func->dev, "block size change failed: %d\n", ret);
 	sdio_release_host(func);
+
+	ret = rtl8xxxu_sdio_exit_suspend(priv);
+	if (ret)
+		goto disable;
 
 	sdio_set_drvdata(func, hw);
 
