@@ -13,7 +13,7 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
 
 ## Board safety rules (NON-NEGOTIABLE)
 - **Test bench: .136 (aml-rouge-d) ONLY** — wired eth is its lifeline, WiFi is spare.
-- **NEVER disrupt .178 (aml-p295-test) WiFi — it is that board's ONLY network path.**
+- **NEVER disrupt .178 (aml-rouge-p295) WiFi — it is that board's ONLY network path.**
   Reading info from it is fine; no rmmod/blacklist/reboot-for-wifi there.
 - **NEVER touch .104** (production HA panel). **.197 WiFi is hardware-dead** — no tests.
 - On .136: always keep a wired fallback; vendor ko stays installed (modules dir untouched),
