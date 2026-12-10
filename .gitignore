@@ -1,1 +1,5 @@
+out/
+src/rtl8xxxu/modules.order
+src/rtl8xxxu/.*
+__pycache__/
 vendor-ref/

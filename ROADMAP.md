@@ -29,8 +29,26 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
       near-verbatim. Real gap = bus-ops abstraction + SDIO glue (~600-900
       lines) + **separate SDIO firmware blob** (vendor `array_mp_8188e_s_fw_nic`,
       19206 B, GPL → extract to rtlwifi/rtl8188esfw.bin).
-- [ ] **W2 — build**: rtl8xxxu.ko (+sdio) module-only build against rouge 7.2 worktree
+- [x] **W2 — build**: rtl8xxxu.ko (+sdio) module-only build against rouge 7.2 worktree
       (reuse GE2D/HEVC build loop pattern), BTF-strip, vermagic check.
+      DONE 2026-12-10 → `src/rtl8xxxu/` port tree + `scripts/build-ko.sh` +
+      `fw/rtl8188esfw.bin` (extracted, 19206 B, sig 0x88e3).
+      Shipped: `rtl8xxxu_bus_ops` (6 reg primitives + write_block) with USB
+      impl in core.c and new `rtl8xxxu_sdio.c` (gen1 cmd-addr encoding
+      `(dev<<13)|off`, WLAN IOREG=dev8 mask 0x7FFF, byte-wise cmd52 io,
+      cmd53 write_block for the FW FIFO @0x1000, probe/remove,
+      sdio 024c:8179 → rtl8188eu_fops). core.c probe split into
+      `rtl8xxxu_alloc_hw/core_probe/core_remove`; `rtl8xxxu_start` returns
+      -EOPNOTSUPP for SDIO (data path = W3); 8188e.c fw name bus-aware +
+      0x52 SDIO phy value (0x0007e4dd). Build verified: vermagic
+      7.2.15-edge-meson64, all 101 undefined syms exported by tree,
+      zero modpost warnings, BTF stripped.
+      GOTCHA (fixed): olddefconfig/syncconfig MUST pass
+      `CROSS_COMPILE=aarch64-linux-gnu-` — without it cc-option Kconfig
+      tests run against host x86 gcc and silently drop
+      STACKPROTECTOR_PER_TASK + DEBUG_INFO_BTF from the shared worktree
+      .config (breaks every later module build in that tree with
+      `__stack_chk_guard undefined`).
 - [ ] **W3 — spike on .136**: blacklist-free runtime swap (rmmod 8189es; insmod patched
       rtl8xxxu from /tmp). PASS = wlan0 appears, scan finds networks, associate to test
       AP, DHCP over WiFi. Auto-restore vendor ko on any step failure.
@@ -53,3 +71,14 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
   live .136 CIS 0x024c:0x8179 class 0x07). SDIO needs its own FW blob
   (s_fw_nic 19206 B, GPL-extractable). Port surface: bus-ops abstraction +
   rtl8xxxu_sdio.c + rtl8188es_fops + Kconfig/Makefile. Next: W2 skeleton build.
+- 2026-12-10 17:45 — **W2 complete** (skeleton builds clean). Port tree
+  `src/rtl8xxxu/` established as source of truth; `scripts/build-ko.sh`
+  syncs it into the rouge worktree, enables RTL8XXXU_SDIO (with the
+  CROSS_COMPILE gotcha fixed) and produces `out/rtl8xxxu-sdio.ko`
+  (vermagic 7.2.15-edge-meson64, sdio alias v024Cd8179, all symbols
+  resolved, BTF stripped). SDIO glue = cmd52 byte-wise reg io + cmd53
+  write_block (FW FIFO path); probe runs the full common path
+  (identify/efuse/fw-load/init_device/register_hw) with start guarded.
+  Shared worktree .config verified byte-equal vs board /proc/config.gz
+  after repair. Next: W3 spike on .136 (load module, expect wlan iface
+  appear; vendor ko untouched).
