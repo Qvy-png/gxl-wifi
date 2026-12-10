@@ -228,46 +228,70 @@ out:
 	return ret;
 }
 
+/* Vendor retry count for flaky cmd53 IO (SD_IO_TRY_CNT in rtw_io.h). */
+#define RTL8XXXU_SDIO_IO_TRY_CNT	8
+
 /*
  * Block write via cmd53 to the WLAN IOREG window. The 8051 firmware
  * download FIFO (REG_FW_START_ADDRESS) lives in this window, so this is
  * also the firmware-transfer path.
+ *
+ * Transport replicates the vendor driver exactly (hal/rtl8188e
+ * _BlockWrite -> rtw_write32 -> sdio_write32 -> _sd_write32 in
+ * os_dep/linux/sdio_ops_linux.c): 4-byte chunks through the byte-mode
+ * cmd53 path (sdio_writel is sdio_memcpy_toio with count 4), each
+ * chunk retried up to SD_IO_TRY_CNT times because these writes fail
+ * intermittently on real hardware, and a byte-wise cmd52 tail for the
+ * unaligned remainder (sd_write8). Large bursts (64-byte chunks, no
+ * retry) were measured to CRC-fail (-EILSEQ from the host's data-phase
+ * CRC check) on the test bench board; small retried writes are the
+ * pattern the vendor ships and that proven-working boxes use.
  */
 static int rtl8xxxu_sdio_write_block(struct rtl8xxxu_priv *priv, u16 addr,
 				     u8 *buf, u16 len)
 {
 	struct sdio_func *func = priv->sdev;
 	u32 cmd = rtl8xxxu_sdio_ioreg_addr(priv, addr);
-	unsigned int chunk, total = len;
 	int err = 0;
+	int i, j, n;
 
-	/*
-	 * The gen1 RAM window (IOREG 0x1000..) is plain address-decoded
-	 * internal memory: the SDIO slave rejects large block-mode
-	 * bursts there (illegal command / EILSEQ), and the vendor
-	 * driver downloads firmware as small cmd53 byte-mode writes.
-	 * SDIO byte mode is capped at 64 bytes per command, so chunk
-	 * to that and advance the address per chunk.
-	 */
 	sdio_claim_host(func);
-	while (len) {
-		chunk = min_t(unsigned int, len, 64);
-		err = sdio_memcpy_toio(func, cmd, buf, chunk);
-		if (err)
+
+	for (i = 0; i < len; i += 4) {
+		u32 chunk = min_t(int, 4, len - i);
+
+		if (chunk == 4) {
+			u32 val = get_unaligned_le32(buf + i);
+
+			err = -EIO;
+			for (j = 0; j < RTL8XXXU_SDIO_IO_TRY_CNT; j++) {
+				err = sdio_memcpy_toio(func, cmd + i,
+						       (u8 *)&val, 4);
+				if (!err)
+					break;
+			}
+		} else {
+			/* Tail: byte-wise cmd52 writes (vendor sd_write8). */
+			err = 0;
+			for (n = 0; n < chunk; n++) {
+				sdio_writeb(func, buf[i + n], cmd + i + n,
+					    &err);
+				if (err)
+					break;
+			}
+		}
+
+		if (err) {
+			dev_err_ratelimited(priv->dev,
+					    "sdio write_block 0x%04x+%d failed: %d\n",
+					    addr, i, err);
 			break;
-		cmd += chunk;
-		buf += chunk;
-		len -= chunk;
-	}
-	sdio_release_host(func);
-	if (err) {
-		dev_err_ratelimited(priv->dev,
-				    "sdio write_block 0x%04x/%u failed: %d\n",
-				    addr, len, err);
-		return err;
+		}
 	}
 
-	return len;
+	sdio_release_host(func);
+
+	return err ? err : len;
 }
 
 static const struct rtl8xxxu_bus_ops rtl8xxxu_sdio_bus_ops = {

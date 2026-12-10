@@ -12,7 +12,7 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
 24 h soak), at-least-vendor performance (iperf3 parity), proper PM, upstream-merged.
 
 ## Board safety rules (NON-NEGOTIABLE)
-- **Test bench: .136 (aml-rouge-d) ONLY** — wired eth is its lifeline, WiFi is spare.
+- **Test bench: .136 (aml-bench) ONLY** — wired eth is its lifeline, WiFi is spare.
 - **NEVER disrupt .178 (aml-rouge-p295) WiFi — it is that board's ONLY network path.**
   Reading info from it is fine; no rmmod/blacklist/reboot-for-wifi there.
 - **NEVER touch .104** (production HA panel). **.197 WiFi is hardware-dead** — no tests.
