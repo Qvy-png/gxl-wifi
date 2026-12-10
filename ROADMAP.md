@@ -112,7 +112,8 @@ Goal ("ungodly good"): in-tree quality support via **rtl8xxxu** — stable (zero
   (identify/efuse/fw-load/init_device/register_hw) with start guarded.
   Shared worktree .config verified byte-equal vs board /proc/config.gz
   after repair. Next: W3 spike on .136 (load module, expect wlan iface
-  appear; vendor ko untouched).- 2026-12-10 21:0x-22:1x — **W3b executed, verdict = bench HW-DEAD**: rebuilt from
+  appear; vendor ko untouched).
+- 2026-12-10 21:0x-22:1x — **W3b executed, verdict = bench HW-DEAD**: rebuilt from
   c58c33f fixes; spike#1 still -84 at random offsets (320/192/0/128 B in) => not
   deterministic protocol rejection. Traced -84 to meson-mmc IRQ_CRC_ERR (real bus
   CRC). Decoded vendor transport from vendor-ref (4B byte-mode cmd53 + SD_IO_TRY_CNT=8
